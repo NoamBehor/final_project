@@ -5,14 +5,29 @@ using Search.Engine.Core;
 
 namespace SearchService;
 
+public record ReviewSnippetInfo(string Word, string Url);
+
+public record TranscriptionFeedItem(
+    string MessageId,
+    string Frequency,
+    string OriginalText,
+    string CorrectedText,
+    bool IsCorrected,
+    DateTime CreatedAt,
+    int EmbeddingDim,
+    List<ReviewSnippetInfo> ReviewSnippets
+);
+
 public record HybridSearchHit(
     string MessageId,
     string Frequency,
+    string OriginalText,
     string CorrectedText,
     DateTime CreatedAt,
     double HybridScore,
     double Bm25Score,
-    float? VectorDistance
+    float? VectorDistance,
+    List<ReviewSnippetInfo> ReviewSnippets
 );
 
 public class HybridSearchManager
@@ -23,6 +38,7 @@ public class HybridSearchManager
     private readonly BM25 _bm25;
     private readonly HnswIndex _hnsw;
     private readonly object _indexLock = new();
+    private readonly string _snippetsDir;
 
     private readonly ConcurrentDictionary<string, TranscriptionDto> _docs = new();
     private readonly Dictionary<int, string> _intToMessageId = new();
@@ -34,7 +50,10 @@ public class HybridSearchManager
         string stopwordsPath = Path.Combine(AppContext.BaseDirectory, "hebrew_stopwords.txt");
         _bm25 = new BM25(stopwordsPath);
         _hnsw = new HnswIndex();
+        _snippetsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "review_snippets"));
     }
+
+    public string SnippetsDirectory => _snippetsDir;
 
     public async Task InitializeFromDatabaseAsync(CancellationToken ct = default)
     {
@@ -89,10 +108,40 @@ public class HybridSearchManager
         }
     }
 
-    public List<HybridSearchHit> Search(string query, int topK = 5, float[]? queryEmbedding = null)
+    public List<TranscriptionFeedItem> GetAllTranscriptions()
+    {
+        return _docs.Values
+            .OrderByDescending(d => d.Timestamp)
+            .Select(doc => new TranscriptionFeedItem(
+                MessageId: doc.MessageId,
+                Frequency: doc.Frequency,
+                OriginalText: doc.OriginalText,
+                CorrectedText: doc.CorrectedText ?? doc.OriginalText,
+                IsCorrected: doc.IsCorrected,
+                CreatedAt: doc.Timestamp,
+                EmbeddingDim: doc.Embedding.Length,
+                ReviewSnippets: GetSnippetsForMessage(doc.MessageId)
+            ))
+            .ToList();
+    }
+
+    public List<HybridSearchHit> Search(
+        string query,
+        int topK = 5,
+        float[]? queryEmbedding = null,
+        double bm25Weight = 0.5,
+        double vectorWeight = 0.5)
     {
         if (string.IsNullOrWhiteSpace(query) && (queryEmbedding == null || queryEmbedding.Length != VectorDim))
             return new List<HybridSearchHit>();
+
+        bm25Weight = Math.Clamp(bm25Weight, 0.0, 1.0);
+        vectorWeight = Math.Clamp(vectorWeight, 0.0, 1.0);
+        if (bm25Weight == 0 && vectorWeight == 0)
+        {
+            bm25Weight = 0.5;
+            vectorWeight = 0.5;
+        }
 
         float[] queryVector = (queryEmbedding != null && queryEmbedding.Length == VectorDim)
             ? queryEmbedding
@@ -103,8 +152,8 @@ public class HybridSearchManager
 
         lock (_indexLock)
         {
-            bm25Results = _bm25.Search(query, topK * 2);
-            hnswResults = _hnsw.Count > 0 ? _hnsw.Search(queryVector, Math.Min(topK * 2, _hnsw.Count)) : new();
+            bm25Results = _bm25.Search(query, topK * 3);
+            hnswResults = _hnsw.Count > 0 ? _hnsw.Search(queryVector, Math.Min(topK * 3, _hnsw.Count)) : new();
         }
 
         const double rrfK = 60.0;
@@ -115,7 +164,7 @@ public class HybridSearchManager
         for (int i = 0; i < bm25Results.Count; i++)
         {
             string id = bm25Results[i].DocId;
-            rrfScores[id] = rrfScores.GetValueOrDefault(id) + 1.0 / (rrfK + i + 1);
+            rrfScores[id] = rrfScores.GetValueOrDefault(id) + bm25Weight * (1.0 / (rrfK + i + 1));
         }
 
         for (int i = 0; i < hnswResults.Count; i++)
@@ -123,7 +172,7 @@ public class HybridSearchManager
             if (_intToMessageId.TryGetValue(hnswResults[i].Id, out string? id))
             {
                 distMap[id] = hnswResults[i].Distance;
-                rrfScores[id] = rrfScores.GetValueOrDefault(id) + 1.0 / (rrfK + i + 1);
+                rrfScores[id] = rrfScores.GetValueOrDefault(id) + vectorWeight * (1.0 / (rrfK + i + 1));
             }
         }
 
@@ -137,12 +186,31 @@ public class HybridSearchManager
                 return new HybridSearchHit(
                     MessageId: doc.MessageId,
                     Frequency: doc.Frequency,
+                    OriginalText: doc.OriginalText,
                     CorrectedText: doc.CorrectedText ?? doc.OriginalText,
                     CreatedAt: doc.Timestamp,
                     HybridScore: Math.Round(kv.Value, 5),
                     Bm25Score: Math.Round(bm25Map.GetValueOrDefault(kv.Key, 0.0), 4),
-                    VectorDistance: distMap.TryGetValue(kv.Key, out float d) ? MathF.Round(d, 4) : null
+                    VectorDistance: distMap.TryGetValue(kv.Key, out float d) ? MathF.Round(d, 4) : null,
+                    ReviewSnippets: GetSnippetsForMessage(doc.MessageId)
                 );
+            })
+            .ToList();
+    }
+
+    private List<ReviewSnippetInfo> GetSnippetsForMessage(string messageId)
+    {
+        if (!Directory.Exists(_snippetsDir))
+            return new List<ReviewSnippetInfo>();
+
+        return Directory.GetFiles(_snippetsDir, $"{messageId}_*.wav")
+            .Select(path =>
+            {
+                string fileName = Path.GetFileName(path);
+                string wordPart = Path.GetFileNameWithoutExtension(fileName);
+                int idx = wordPart.IndexOf('_');
+                string word = idx >= 0 ? wordPart[(idx + 1)..] : wordPart;
+                return new ReviewSnippetInfo(word, $"/snippets/{Uri.EscapeDataString(fileName)}");
             })
             .ToList();
     }
