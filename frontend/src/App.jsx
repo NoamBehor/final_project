@@ -51,7 +51,7 @@ export default function App() {
     if (!selectedFile) return;
 
     setUploading(true);
-    setUploadStatus('מעלה קובץ ומעביר לתמלול Whisper -> RabbitMQ -> AlephBERT...');
+    setUploadStatus('מעלה קובץ ומעביר לתמלול Whisper -> RabbitMQ -> Stanza & AlephBERT...');
 
     try {
       const formData = new FormData();
@@ -73,6 +73,27 @@ export default function App() {
       setUploadStatus(`שגיאה: ${err.message}`);
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleDeleteOne = async (messageId) => {
+    try {
+      await fetch(`${CSHARP_API}/api/transcriptions/${messageId}`, { method: 'DELETE' });
+      setTranscriptions((prev) => prev.filter((item) => item.messageId !== messageId));
+      setSearchResults((prev) => (prev ? prev.filter((hit) => hit.messageId !== messageId) : null));
+    } catch (err) {
+      console.error('Failed to delete transcription:', err);
+    }
+  };
+
+  const handleDeleteAll = async () => {
+    if (!window.confirm('למחוק את כל התמלולים ממסד הנתונים וממנוע החיפוש?')) return;
+    try {
+      await fetch(`${CSHARP_API}/api/transcriptions`, { method: 'DELETE' });
+      setTranscriptions([]);
+      setSearchResults(null);
+    } catch (err) {
+      console.error('Failed to clear transcriptions:', err);
     }
   };
 
@@ -121,7 +142,7 @@ export default function App() {
       <header className="header">
         <div>
           <h1>העטלף — מערכת תמלול, תיקון NLP וחיפוש היברידי</h1>
-          <p>Whisper (MS1) ➔ RabbitMQ ➔ AlephBERT &amp; PostgreSQL (MS2) ➔ C# BM25 + HNSW (MS3)</p>
+          <p>Whisper (MS1) ➔ RabbitMQ ➔ Stanza, AlephBERT &amp; PostgreSQL (MS2) ➔ C# BM25 + HNSW (MS3)</p>
         </div>
         <div className="status-bar">
           <span className="badge">
@@ -141,7 +162,7 @@ export default function App() {
           <h2>1. הזרמת קובץ אודיו לצינור העיבוד</h2>
           <form onSubmit={handleUpload}>
             <div className="form-group">
-              <label>בחר קובץ שמע (.mp3, .wav, .m4a)</label>
+              <label>בחר קובץ שמע (.mp3, .wav, .m4a, .ogg)</label>
               <input
                 type="file"
                 accept="audio/*"
@@ -225,7 +246,29 @@ export default function App() {
       </div>
 
       <section className="card">
-        <h2>3. פיד תמלולים חי ובקרת איכות (Whisper מול AlephBERT)</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--panel-border)', paddingBottom: 10, marginBottom: 16 }}>
+          <h2 style={{ border: 'none', margin: 0, padding: 0 }}>
+            3. פיד תמלולים חי ובקרת איכות (Whisper מול Stanza + AlephBERT)
+          </h2>
+          {transcriptions.length > 0 && (
+            <button
+              type="button"
+              onClick={handleDeleteAll}
+              style={{
+                background: 'rgba(239, 68, 68, 0.15)',
+                color: '#fca5a5',
+                border: '1px solid rgba(239, 68, 68, 0.5)',
+                padding: '6px 14px',
+                borderRadius: 8,
+                cursor: 'pointer',
+                fontWeight: 600,
+              }}
+            >
+              🗑️ נקה הכל ({transcriptions.length})
+            </button>
+          )}
+        </div>
+
         {transcriptions.length === 0 ? (
           <p style={{ color: 'var(--muted)' }}>ממתין לרשומות ראשונות ממסד הנתונים...</p>
         ) : (
@@ -235,8 +278,24 @@ export default function App() {
                 <span>
                   <span className="tag">{item.frequency}</span> &nbsp; מזהה: {item.messageId}
                 </span>
-                <span>
-                  וקטור: {item.embeddingDim} ממדים | {new Date(item.createdAt).toLocaleString('he-IL')}
+                <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span>וקטור: {item.embeddingDim} ממדים | {new Date(item.createdAt).toLocaleString('he-IL')}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteOne(item.messageId)}
+                    title="מחק תמלול"
+                    style={{
+                      background: 'rgba(239, 68, 68, 0.15)',
+                      color: '#fca5a5',
+                      border: '1px solid rgba(239, 68, 68, 0.4)',
+                      padding: '2px 8px',
+                      borderRadius: 6,
+                      cursor: 'pointer',
+                      fontSize: '0.8rem',
+                    }}
+                  >
+                    מחק
+                  </button>
                 </span>
               </div>
 
@@ -246,7 +305,7 @@ export default function App() {
                   <div>{item.originalText}</div>
                 </div>
                 <div className="text-box corrected">
-                  <div className="text-box-title">פלט מתוקן (MS2 — מילון + AlephBERT)</div>
+                  <div className="text-box-title">פלט מתוקן (MS2 — Stanza + מילון + AlephBERT)</div>
                   <div>{item.correctedText}</div>
                 </div>
               </div>

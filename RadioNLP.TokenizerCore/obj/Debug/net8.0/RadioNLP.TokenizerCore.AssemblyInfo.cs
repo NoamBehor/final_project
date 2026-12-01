@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("RadioNLP.TokenizerCore")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+f121bc79640e7c970b3e1980b38fc186ea8a0c11")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+376566b736521be71e114b5dc622a2136e19e3db")]
 [assembly: System.Reflection.AssemblyProductAttribute("RadioNLP.TokenizerCore")]
 [assembly: System.Reflection.AssemblyTitleAttribute("RadioNLP.TokenizerCore")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

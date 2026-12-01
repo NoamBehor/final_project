@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using Hnsw.Core;
 using Npgsql;
 using Search.Engine.Core;
@@ -35,10 +35,11 @@ public class HybridSearchManager
     private const string PgConnString = "Host=127.0.0.1;Port=5433;Username=admin;Password=admin123;Database=radio_nlp_db;";
     private const int VectorDim = 768;
 
-    private readonly BM25 _bm25;
-    private readonly HnswIndex _hnsw;
+    private BM25 _bm25;
+    private HnswIndex _hnsw;
     private readonly object _indexLock = new();
     private readonly string _snippetsDir;
+    private readonly string _stopwordsPath;
 
     private readonly ConcurrentDictionary<string, TranscriptionDto> _docs = new();
     private readonly Dictionary<int, string> _intToMessageId = new();
@@ -47,8 +48,8 @@ public class HybridSearchManager
 
     public HybridSearchManager()
     {
-        string stopwordsPath = Path.Combine(AppContext.BaseDirectory, "hebrew_stopwords.txt");
-        _bm25 = new BM25(stopwordsPath);
+        _stopwordsPath = Path.Combine(AppContext.BaseDirectory, "hebrew_stopwords.txt");
+        _bm25 = new BM25(_stopwordsPath);
         _hnsw = new HnswIndex();
         _snippetsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "review_snippets"));
     }
@@ -103,6 +104,80 @@ public class HybridSearchManager
                 int nodeId = _nextNodeId++;
                 _messageIdToInt[dto.MessageId] = nodeId;
                 _intToMessageId[nodeId] = dto.MessageId;
+                _hnsw.Insert(nodeId, embedding);
+            }
+        }
+    }
+
+    public async Task<bool> DeleteTranscriptionAsync(string messageId, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(messageId, out Guid guid))
+            return false;
+
+        await using var conn = new NpgsqlConnection(PgConnString);
+        await conn.OpenAsync(ct);
+
+        const string sql = "DELETE FROM transcriptions WHERE message_id = @id;";
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("id", guid);
+        await cmd.ExecuteNonQueryAsync(ct);
+
+        _docs.TryRemove(messageId, out _);
+        DeleteSnippetFiles(messageId);
+        RebuildInMemoryIndexes();
+        return true;
+    }
+
+    public async Task DeleteAllTranscriptionsAsync(CancellationToken ct = default)
+    {
+        await using var conn = new NpgsqlConnection(PgConnString);
+        await conn.OpenAsync(ct);
+
+        const string sql = "TRUNCATE TABLE transcriptions;";
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        await cmd.ExecuteNonQueryAsync(ct);
+
+        _docs.Clear();
+        if (Directory.Exists(_snippetsDir))
+        {
+            foreach (var file in Directory.GetFiles(_snippetsDir, "*.wav"))
+            {
+                try { File.Delete(file); } catch { }
+            }
+        }
+        RebuildInMemoryIndexes();
+    }
+
+    private void DeleteSnippetFiles(string messageId)
+    {
+        if (!Directory.Exists(_snippetsDir)) return;
+        foreach (var file in Directory.GetFiles(_snippetsDir, $"{messageId}_*.wav"))
+        {
+            try { File.Delete(file); } catch { }
+        }
+    }
+
+    private void RebuildInMemoryIndexes()
+    {
+        lock (_indexLock)
+        {
+            _bm25 = new BM25(_stopwordsPath);
+            _hnsw = new HnswIndex();
+            _intToMessageId.Clear();
+            _messageIdToInt.Clear();
+            _nextNodeId = 1;
+
+            foreach (var doc in _docs.Values.OrderBy(d => d.Timestamp))
+            {
+                string textToIndex = !string.IsNullOrWhiteSpace(doc.CorrectedText) ? doc.CorrectedText : doc.OriginalText;
+                float[] embedding = doc.Embedding.Length == VectorDim
+                    ? doc.Embedding
+                    : ComputeFallbackEmbedding(textToIndex);
+
+                _bm25.AddDocument(doc.MessageId, textToIndex);
+                int nodeId = _nextNodeId++;
+                _messageIdToInt[doc.MessageId] = nodeId;
+                _intToMessageId[nodeId] = doc.MessageId;
                 _hnsw.Insert(nodeId, embedding);
             }
         }

@@ -1,34 +1,69 @@
-import os
+﻿import os
 import json
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 DEFAULT_DICT_PATH = os.path.join(BASE_DIR, "he_50k.txt")
 
 HEBREW_PREFIXES = ('ו', 'ה', 'ב', 'ל', 'מ', 'ש', 'כ')
+ENTITY_TAGS = {'PERSON', 'PER', 'ORG', 'LOC', 'GPE', 'FAC', 'NORP'}
 
 _stanza_nlp = None
 _stanza_unavailable = False
 _local_bert_masker = None
 
 
-def _get_stanza_ner():
+def _get_stanza_nlp():
     global _stanza_nlp, _stanza_unavailable
     if _stanza_unavailable:
         return None
     if _stanza_nlp is None:
-        try:
-            import stanza
-            _stanza_nlp = stanza.Pipeline(
-                lang='he',
-                processors='tokenize,ner',
-                use_gpu=False,
-                verbose=False,
-                download_method=None
-            )
-        except Exception:
+        import stanza
+        for processors in ('tokenize,mwt,pos,ner', 'tokenize,ner', 'tokenize,mwt,pos'):
+            try:
+                _stanza_nlp = stanza.Pipeline(
+                    lang='he',
+                    processors=processors,
+                    use_gpu=False,
+                    verbose=False,
+                )
+                print(f"[Stanza] Loaded Hebrew pipeline with processors: {processors}")
+                break
+            except Exception:
+                continue
+        if _stanza_nlp is None:
+            print("[Stanza] Warning: Hebrew pipeline unavailable.")
             _stanza_unavailable = True
-            return None
     return _stanza_nlp
+
+
+def _extract_protected_words(sentence: str) -> set[str]:
+    """Extracts named entities (PER/LOC/GPE/ORG) and proper nouns (PROPN) from the full sentence."""
+    protected = set()
+    nlp = _get_stanza_nlp()
+    if nlp is None or not sentence.strip():
+        return protected
+
+    doc = nlp(sentence)
+
+    for ent in getattr(doc, 'ents', []):
+        if ent.type in ENTITY_TAGS:
+            for token in ent.text.split():
+                clean = clean_punctuation(token)
+                if clean:
+                    protected.add(clean)
+                    if len(clean) > 3 and clean[0] in HEBREW_PREFIXES:
+                        protected.add(clean[1:])
+
+    for sent in doc.sentences:
+        for word in sent.words:
+            if getattr(word, 'upos', None) == 'PROPN':
+                clean = clean_punctuation(word.text)
+                if clean and len(clean) > 2:
+                    protected.add(clean)
+                    if len(clean) > 3 and clean[0] in HEBREW_PREFIXES:
+                        protected.add(clean[1:])
+
+    return protected
 
 
 def _get_bert_masker(external_masker=None):
@@ -63,20 +98,14 @@ def clean_punctuation(word):
 
 
 def is_known_hebrew_word(clean_word: str, vocab: set[str]) -> bool:
-    # Step 1: Check full word first (handles root words starting with ה/ש like הנהלה, הציג)
     if clean_word in vocab:
         return True
-
-    # Step 2: Check after stripping 1 proclitic prefix (e.g., הנסונים -> נסונים)
     if len(clean_word) > 3 and clean_word[0] in HEBREW_PREFIXES:
         if clean_word[1:] in vocab:
             return True
-
-    # Step 3: Check after stripping 2 proclitic prefixes (e.g., שהידים -> הידים)
     if len(clean_word) > 4 and clean_word[0] in HEBREW_PREFIXES and clean_word[1] in HEBREW_PREFIXES:
         if clean_word[2:] in vocab:
             return True
-
     return False
 
 
@@ -87,11 +116,19 @@ def analyze_spans(step1_json_data, bert_masker=None, valid_words=None):
 
     for segment in step1_json_data:
         full_text = segment["text"]
+        protected_entities = _extract_protected_words(full_text)
+        if protected_entities:
+            print(f"  [Stanza Guard] Protected entities in segment: {protected_entities}")
 
         for word_data in segment["words"]:
             original_word = word_data["word"]
             clean_word = clean_punctuation(original_word)
             acoustic_prob = word_data["probability"]
+
+            # Filter 0: Stanza NER / Proper Noun Guard (protects people, countries, cities, orgs)
+            stripped_one = clean_word[1:] if (len(clean_word) > 3 and clean_word[0] in HEBREW_PREFIXES) else ""
+            if clean_word in protected_entities or (stripped_one and stripped_one in protected_entities):
+                continue
 
             # Filter 1: Acoustic confidence from Whisper
             if acoustic_prob < 0.75:
@@ -102,27 +139,20 @@ def analyze_spans(step1_json_data, bert_masker=None, valid_words=None):
                 })
                 continue
 
-            # Filter 2: Cascading OOV check with optional Stanza NER guard
+            # Filter 2: Cascading OOV check against core dictionary
             if clean_word and vocab and not is_known_hebrew_word(clean_word, vocab):
-                is_named_entity = False
-                nlp_ner = _get_stanza_ner()
-                if nlp_ner is not None:
-                    doc = nlp_ner(clean_word)
-                    is_named_entity = any(ent.type in ['PERSON', 'ORG', 'LOC'] for ent in doc.ents)
+                suspicious_words.append({
+                    "word": original_word,
+                    "reason": "Lexical (OOV / Not in Dictionary)",
+                    "score": round(acoustic_prob, 2)
+                })
+                continue
 
-                if not is_named_entity:
-                    suspicious_words.append({
-                        "word": original_word,
-                        "reason": "Lexical (OOV / Not in Dictionary)",
-                        "score": round(acoustic_prob, 2)
-                    })
-                    continue
-
-                # Filter 3: Contextual anomaly check with AlephBERT (catches real-word errors like שהידים)
+            # Filter 3: Contextual anomaly check with AlephBERT
             if len(clean_word) > 3:
                 masked_text = full_text.replace(original_word, "[MASK]", 1)
                 predictions = masker(masked_text, top_k=250)
-                
+
                 if len(predictions) > 0 and isinstance(predictions[0], list):
                     predictions = predictions[0]
 
@@ -148,12 +178,3 @@ def analyze_spans(step1_json_data, bert_masker=None, valid_words=None):
                     })
 
     return suspicious_words
-
-
-if __name__ == "__main__":
-    from whisper_transcriber.pipeline_step1 import ingest_audio
-
-    audio_file = os.path.join(BASE_DIR, "nlp_corrector", "test1.mp3")
-    step1_output = ingest_audio(audio_file)
-    detected_errors = analyze_spans(step1_output)
-    print(json.dumps(detected_errors, indent=4, ensure_ascii=False))

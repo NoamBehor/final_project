@@ -1,4 +1,4 @@
-using Microsoft.Extensions.FileProviders;
+﻿using Microsoft.Extensions.FileProviders;
 using SearchService;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -50,6 +50,18 @@ app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 app.MapGet("/api/transcriptions", (HybridSearchManager manager) =>
 {
     return Results.Ok(manager.GetAllTranscriptions());
+});
+
+app.MapDelete("/api/transcriptions/{messageId}", async (string messageId, HybridSearchManager manager) =>
+{
+    bool deleted = await manager.DeleteTranscriptionAsync(messageId);
+    return deleted ? Results.Ok(new { deleted = messageId }) : Results.BadRequest("Invalid messageId");
+});
+
+app.MapDelete("/api/transcriptions", async (HybridSearchManager manager) =>
+{
+    await manager.DeleteAllTranscriptionsAsync();
+    return Results.Ok(new { status = "cleared" });
 });
 
 app.MapGet("/api/search", (string q, int? topK, double? bm25Weight, double? vectorWeight, HybridSearchManager manager) =>
