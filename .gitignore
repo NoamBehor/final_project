@@ -1,0 +1,16 @@
+﻿
+# Audio files & review snippets
+review_snippets/
+uploaded_audio/
+*.wav
+*.mp3
+*.ogg
+*.m4a
+*.flac
+
+# Build & Cache artifacts
+bin/
+obj/
+__pycache__/
+*.pyc
+node_modules/
