@@ -1,4 +1,4 @@
-import os
+﻿import os
 import sys
 
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
@@ -13,7 +13,7 @@ import pika
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from shared_dto.transcription_dto import TranscriptionDTO
-from whisper_transcriber.pipeline_step2 import analyze_spans
+from whisper_transcriber.pipeline_step2 import analyze_spans, clean_punctuation
 from nlp_corrector.pipeline_step3_4 import (
     VALID_DICTIONARY,
     bert_masker,
@@ -47,6 +47,19 @@ def compute_alephbert_embedding(text: str) -> list[float]:
     return normalized.tolist()
 
 
+def _get_original_word_context_score(sentence: str, target_word: str) -> float:
+    clean_target = clean_punctuation(target_word)
+    if not clean_target:
+        return 1.0
+    masked = sentence.replace(target_word, "[MASK]", 1)
+    if "[MASK]" not in masked:
+        return 1.0
+    preds = bert_masker(masked, targets=[clean_target])
+    if preds and isinstance(preds, list):
+        return float(preds[0].get("score", 0.0))
+    return 0.0
+
+
 def run_ms2_correction(dto: TranscriptionDTO) -> tuple[str, list[float]]:
     corrected_sentence = dto.original_text
     step1_data = dto.segments
@@ -66,27 +79,36 @@ def run_ms2_correction(dto: TranscriptionDTO) -> tuple[str, list[float]]:
 
     for error in detected_errors:
         wrong_word = error["word"]
-        reason = error.get("reason", "")
-        acoustic_confidence = 1.0
+        is_known_word = error.get("is_known_word", False)
         start_sec, end_sec = 0.0, 0.0
 
         for seg in step1_data:
             for w in seg["words"]:
                 if w["word"] == wrong_word:
-                    acoustic_confidence = w["probability"]
                     start_sec, end_sec = w["start"], w["end"]
                     break
 
-        if acoustic_confidence >= 0.85 and "OOV" not in reason and "Contextual Anomaly" not in reason:
+        candidates = generate_candidates(wrong_word, VALID_DICTIONARY)
+        if not candidates:
             continue
 
-        candidates = generate_candidates(wrong_word, VALID_DICTIONARY)
         scored_results = score_candidates(corrected_sentence, wrong_word, candidates)
-        decision = make_decision(scored_results)
+
+        if is_known_word:
+            orig_score = _get_original_word_context_score(corrected_sentence, wrong_word)
+            decision = make_decision(
+                scored_results,
+                min_score_threshold=max(0.03, orig_score * 15.0),
+                min_gap=0.015,
+            )
+            if orig_score >= 0.005:
+                decision = {"action": "ABSTAIN", "word": None, "reason": f"Original word fits context (score={orig_score:.4f})"}
+        else:
+            decision = make_decision(scored_results, min_score_threshold=0.025, min_gap=0.01)
 
         if decision["action"] == "SUGGEST" and decision["word"]:
             print(f"  [FIXED] '{wrong_word}' -> '{decision['word']}'")
-            corrected_sentence = corrected_sentence.replace(wrong_word, decision["word"])
+            corrected_sentence = corrected_sentence.replace(wrong_word, decision["word"], 1)
         else:
             print(f"  [ABSTAIN] '{wrong_word}': {decision['reason']}")
             if end_sec > start_sec and os.path.exists(audio_path):
@@ -138,7 +160,7 @@ def start_worker() -> None:
             channel.basic_qos(prefetch_count=1)
             channel.basic_consume(queue="whisper_to_nlp", on_message_callback=process_message)
 
-            print("NLP Worker (MS2 + AlephBERT Embeddings) listening on 'whisper_to_nlp'...")
+            print("NLP Worker (MS2 + Stanza Guard + AlephBERT) listening on 'whisper_to_nlp'...")
             channel.start_consuming()
         except KeyboardInterrupt:
             print("Worker stopped by user.")

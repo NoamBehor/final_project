@@ -1,4 +1,4 @@
-import os
+﻿import os
 import sys
 
 # Must be set BEFORE importing numpy or faster_whisper on Windows
@@ -43,6 +43,9 @@ def transcribe_and_publish(relative_audio_path: str, frequency: str = "91.8FM") 
     channel = connection.channel()
     channel.queue_declare(queue="whisper_to_nlp", durable=True)
 
+    if not (dto.original_text or '').strip():
+        print('[Producer] Empty transcription (noise/music only) - skipping publish.')
+        return
     channel.basic_publish(
         exchange="",
         routing_key="whisper_to_nlp",
