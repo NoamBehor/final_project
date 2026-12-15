@@ -13,9 +13,9 @@ from datetime import datetime
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 os.environ["MKL_DISABLE_FAST_MM"] = "1"
 os.environ["CT2_USE_MKL"] = "0"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "6"
+os.environ["OMP_NUM_THREADS"] = "6"
+os.environ["MKL_NUM_THREADS"] = "6"
 os.environ["CT2_VERBOSE"] = "0"
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -73,7 +73,7 @@ def start_vad_live_stream(
     min_speech_sec: float = 0.9,
     max_chunk_sec: float = 7.5,
     overlap_sec: float = 0.6,
-    base_rms_threshold: float = 420.0,
+    base_rms_threshold: float = 650.0,
     is_dshow_device: bool = False,
 ):
     ffmpeg_exe = _get_ffmpeg_exe()
@@ -218,7 +218,7 @@ if __name__ == "__main__":
     parser.add_argument("--label", type=str, default="KAN-BET-LIVE", help="Station / frequency label")
     parser.add_argument("--silence", type=float, default=0.7, help="Seconds of silence to trigger chunk cut")
     parser.add_argument("--max-chunk", type=float, default=7.5, help="Max chunk length in seconds before overlap cut")
-    parser.add_argument("--threshold", type=float, default=420.0, help="Base RMS volume threshold")
+    parser.add_argument("--threshold", type=float, default=650.0, help="Base RMS volume threshold")
     args = parser.parse_args()
 
     if args.list_devices:
@@ -229,3 +229,4 @@ if __name__ == "__main__":
         start_vad_live_stream(args.url, frequency_label=args.label, silence_sec=args.silence, max_chunk_sec=args.max_chunk, base_rms_threshold=args.threshold, is_dshow_device=False)
     else:
         print('Example: python -m whisper_transcriber.live_radio_streamer --url "https://25583.live.streamtheworld.com/KAN_BET.mp3" --label "KAN-BET-LIVE"')
+

@@ -1,5 +1,4 @@
 ﻿import os
-import json
 from faster_whisper import WhisperModel
 
 _model = None
@@ -8,8 +7,8 @@ _model = None
 def _get_whisper_model() -> WhisperModel:
     global _model
     if _model is None:
-        preferred_model = os.getenv("WHISPER_MODEL", "small")
-        for model_name in [preferred_model, "small", "base"]:
+        preferred_model = os.getenv("WHISPER_MODEL", "medium")
+        for model_name in [preferred_model, "medium", "small"]:
             try:
                 print(f"Loading Whisper model ({model_name})...")
                 _model = WhisperModel(
@@ -33,17 +32,18 @@ def ingest_audio(audio_path: str) -> list[dict]:
         audio_path,
         word_timestamps=True,
         language="he",
-        beam_size=1,
-        best_of=1,
+        beam_size=3,
+        best_of=3,
         condition_on_previous_text=False,
         vad_filter=True,
-        vad_parameters=dict(min_silence_duration_ms=500)
+        vad_parameters=dict(min_silence_duration_ms=450)
     )
     pipeline_data = []
 
     for segment in segments:
-        if segment.no_speech_prob > 0.88 or segment.avg_logprob < -1.6:
-            print(f"[Skipped Noise/Silence] avg_logprob: {segment.avg_logprob:.2f}")
+        # Filter out music/jingles/unclear background noise while keeping clean studio & phone speech
+        if segment.no_speech_prob > 0.65 or segment.avg_logprob < -0.85:
+            print(f"[Skipped Music/Noise] avg_logprob: {segment.avg_logprob:.2f}, no_speech: {segment.no_speech_prob:.2f}")
             continue
 
         segment_dict = {
@@ -65,4 +65,3 @@ def ingest_audio(audio_path: str) -> list[dict]:
         pipeline_data.append(segment_dict)
 
     return pipeline_data
-
