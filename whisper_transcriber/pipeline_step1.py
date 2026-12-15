@@ -42,7 +42,7 @@ def ingest_audio(audio_path: str) -> list[dict]:
     pipeline_data = []
 
     for segment in segments:
-        if segment.no_speech_prob > 0.6 or segment.avg_logprob < -1.0:
+        if segment.no_speech_prob > 0.88 or segment.avg_logprob < -1.6:
             print(f"[Skipped Noise/Silence] avg_logprob: {segment.avg_logprob:.2f}")
             continue
 
@@ -65,3 +65,4 @@ def ingest_audio(audio_path: str) -> list[dict]:
         pipeline_data.append(segment_dict)
 
     return pipeline_data
+
