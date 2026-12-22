@@ -1,9 +1,12 @@
+from functools import lru_cache
 import wave
 import av
 import numpy as np
 
 
+@lru_cache(maxsize=4)
 def _decode_audio_mono_16k(audio_path: str, sample_rate: int = 16000) -> np.ndarray:
+    print(f"Loading original audio (once into RAM cache): {audio_path}...")
     resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=sample_rate)
     chunks = []
     with av.open(audio_path) as container:
@@ -17,7 +20,6 @@ def _decode_audio_mono_16k(audio_path: str, sample_rate: int = 16000) -> np.ndar
 
 def crop_audio_for_review(audio_path: str, start_sec: float, end_sec: float, output_path: str, buffer_sec: float = 1.0) -> None:
     sample_rate = 16000
-    print(f"Loading original audio: {audio_path}...")
 
     audio_int16 = _decode_audio_mono_16k(audio_path, sample_rate=sample_rate)
     if audio_int16.size == 0:
