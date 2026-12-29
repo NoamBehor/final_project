@@ -14,3 +14,8 @@ obj/
 __pycache__/
 *.pyc
 node_modules/
+__pycache__/
+*.pyc
+bin/
+obj/
+test_radio*
