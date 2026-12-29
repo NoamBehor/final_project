@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
 namespace RadioNLP.Shared
@@ -13,6 +14,12 @@ namespace RadioNLP.Shared
 
         [JsonPropertyName("frequency")]
         public string Frequency { get; set; }
+
+        [JsonPropertyName("stream_id")]
+        public string? StreamId { get; set; }
+
+        [JsonPropertyName("sequence_number")]
+        public int? SequenceNumber { get; set; }
 
         [JsonPropertyName("audio_file_path")]
         public string AudioFilePath { get; set; }
@@ -29,8 +36,4 @@ namespace RadioNLP.Shared
         [JsonPropertyName("embedding")]
         public List<float> Embedding { get; set; }
     }
-    
 }
-
-
-

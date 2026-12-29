@@ -10,6 +10,8 @@ public record ReviewSnippetInfo(string Word, string Url);
 public record TranscriptionFeedItem(
     string MessageId,
     string Frequency,
+    string? StreamId,
+    int? SequenceNumber,
     string OriginalText,
     string CorrectedText,
     bool IsCorrected,
@@ -56,35 +58,41 @@ public class HybridSearchManager
 
     public string SnippetsDirectory => _snippetsDir;
 
-    public async Task InitializeFromDatabaseAsync(CancellationToken ct = default)
+public async Task InitializeFromDatabaseAsync(CancellationToken ct = default)
+{
+    await using var conn = new NpgsqlConnection(PgConnString);
+    await conn.OpenAsync(ct);
+
+    const string sql = @"
+        SELECT message_id, frequency, original_text, corrected_text, created_at, embedding, stream_id, sequence_number
+        FROM transcriptions
+        ORDER BY created_at ASC;";
+
+    await using var cmd = new NpgsqlCommand(sql, conn);
+    await using var reader = await cmd.ExecuteReaderAsync(ct);
+
+    int loaded = 0;
+    while (await reader.ReadAsync(ct))
     {
-        await using var conn = new NpgsqlConnection(PgConnString);
-        await conn.OpenAsync(ct);
-
-        const string sql = "SELECT message_id, frequency, original_text, corrected_text, created_at, embedding FROM transcriptions ORDER BY created_at ASC;";
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-
-        int loaded = 0;
-        while (await reader.ReadAsync(ct))
+        var dto = new TranscriptionDto
         {
-            var dto = new TranscriptionDto
-            {
-                MessageId = reader.GetGuid(0).ToString(),
-                Frequency = reader.GetString(1),
-                OriginalText = reader.GetString(2),
-                CorrectedText = reader.IsDBNull(3) ? null : reader.GetString(3),
-                Timestamp = reader.GetDateTime(4),
-                IsCorrected = !reader.IsDBNull(3),
-                Embedding = reader.IsDBNull(5) ? Array.Empty<float>() : reader.GetFieldValue<float[]>(5)
-            };
+            MessageId = reader.GetGuid(0).ToString(),
+            Frequency = reader.GetString(1),
+            OriginalText = reader.GetString(2),
+            CorrectedText = reader.IsDBNull(3) ? null : reader.GetString(3),
+            Timestamp = reader.GetDateTime(4),
+            IsCorrected = !reader.IsDBNull(3),
+            Embedding = reader.IsDBNull(5) ? Array.Empty<float>() : reader.GetFieldValue<float[]>(5),
+            StreamId = reader.IsDBNull(6) ? null : reader.GetString(6),
+            SequenceNumber = reader.IsDBNull(7) ? null : reader.GetInt32(7)
+        };
 
-            IndexDocument(dto);
-            loaded++;
-        }
-
-        Console.WriteLine($"[HybridSearch] Hydrated {loaded} documents from PostgreSQL into BM25 & HNSW (dim={VectorDim}).");
+        IndexDocument(dto);
+        loaded++;
     }
+
+    Console.WriteLine($"[HybridSearch] Hydrated {loaded} documents from PostgreSQL into BM25 & HNSW (dim={VectorDim}).");
+}
 
     public void IndexDocument(TranscriptionDto dto)
     {
@@ -191,6 +199,8 @@ public class HybridSearchManager
                 MessageId: doc.MessageId,
                 Frequency: doc.Frequency,
                 OriginalText: doc.OriginalText,
+                StreamId: doc.StreamId,
+                SequenceNumber: doc.SequenceNumber,
                 CorrectedText: doc.CorrectedText ?? doc.OriginalText,
                 IsCorrected: doc.IsCorrected,
                 CreatedAt: doc.Timestamp,
