@@ -1,18 +1,39 @@
 ﻿import { useEffect, useState, useCallback, useMemo } from 'react';
 import { SearchHit, TranscriptionItem } from './types/transcription';
+import { AppPage, ThemeMode, ToastMessage, ToastType, UserRole } from './types/ui';
 import { groupTranscriptions } from './utils/groupTranscriptions';
+import { apiFetch, CSHARP_API, PYTHON_API } from './utils/api';
+import { Navbar } from './components/Navbar';
+import { ToastContainer } from './components/ToastContainer';
+import { ErrorView } from './components/ErrorView';
+import { LiveFeedView } from './components/LiveFeedView';
 import { UploadCard } from './components/UploadCard';
 import { SearchCard } from './components/SearchCard';
-import { TranscriptionCard } from './components/TranscriptionCard';
-
-const PYTHON_API = 'http://127.0.0.1:8000';
-const CSHARP_API = 'http://127.0.0.1:5050';
 
 export default function App() {
-  const [pyOnline, setPyOnline] = useState<boolean>(false);
-  const [csOnline, setCsOnline] = useState<boolean>(false);
+  const [page, setPage] = useState<AppPage>('live');
+  const [role, setRole] = useState<UserRole>(() => (localStorage.getItem('bat_role') as UserRole) || 'Viewer');
+  const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('bat_theme') as ThemeMode) || 'dark');
+  const [pyOnline, setPyOnline] = useState(false);
+  const [csOnline, setCsOnline] = useState(false);
   const [transcriptions, setTranscriptions] = useState<TranscriptionItem[]>([]);
   const [searchResults, setSearchResults] = useState<SearchHit[] | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const showToast = useCallback((type: ToastType, text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, type, text }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4500);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('bat_theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem('bat_role', role);
+  }, [role]);
 
   const fetchFeedAndHealth = useCallback(async () => {
     try {
@@ -26,8 +47,7 @@ export default function App() {
       const resCs = await fetch(`${CSHARP_API}/api/transcriptions`);
       if (resCs.ok) {
         setCsOnline(true);
-        const data: TranscriptionItem[] = await resCs.json();
-        setTranscriptions(data);
+        setTranscriptions(await resCs.json());
       } else {
         setCsOnline(false);
       }
@@ -42,84 +62,81 @@ export default function App() {
     return () => clearInterval(timer);
   }, [fetchFeedAndHealth]);
 
-  const groupedTranscriptions = useMemo(
-    () => groupTranscriptions(transcriptions),
-    [transcriptions]
-  );
+  const grouped = useMemo(() => groupTranscriptions(transcriptions), [transcriptions]);
 
   const handleDeleteGroup = async (messageIds: string[]) => {
     try {
       await Promise.all(
-        messageIds.map((id) => fetch(`${CSHARP_API}/api/transcriptions/${id}`, { method: 'DELETE' }))
+        messageIds.map((id) => apiFetch(`${CSHARP_API}/api/transcriptions/${id}`, role, { method: 'DELETE' }))
       );
       const idSet = new Set(messageIds);
       setTranscriptions((prev) => prev.filter((item) => !idSet.has(item.messageId)));
       setSearchResults((prev) => (prev ? prev.filter((hit) => !idSet.has(hit.messageId)) : null));
+      showToast('success', 'ההקלטה נמחקה בהצלחה.');
     } catch (err) {
-      console.error('Failed to delete transcription group:', err);
+      showToast('error', (err as Error).message);
     }
   };
 
   const handleDeleteAll = async () => {
-    if (!window.confirm('למחוק את כל התמלולים ממסד הנתונים וממנוע החיפוש?')) return;
+    if (!window.confirm('למחוק את כל התמלולים?')) return;
     try {
-      await fetch(`${CSHARP_API}/api/transcriptions`, { method: 'DELETE' });
+      await apiFetch(`${CSHARP_API}/api/transcriptions`, role, { method: 'DELETE' });
       setTranscriptions([]);
       setSearchResults(null);
+      showToast('success', 'כל התמלולים נמחקו.');
     } catch (err) {
-      console.error('Failed to clear transcriptions:', err);
+      showToast('error', (err as Error).message);
     }
   };
 
   return (
     <div className="container">
-      <header className="header">
-        <div>
-          <h1>העטלף — מערכת תמלול, תיקון NLP וחיפוש היברידי</h1>
-          <p>Whisper (MS1) ➔ RabbitMQ ➔ Stanza, AlephBERT &amp; PostgreSQL (MS2) ➔ C# BM25 + HNSW (MS3)</p>
-        </div>
-        <div className="status-bar">
-          <span className="badge"><span className={`dot ${pyOnline ? 'online' : 'offline'}`} /> Python Gateway (8000)</span>
-          <span className="badge"><span className={`dot ${csOnline ? 'online' : 'offline'}`} /> C# Search Engine (5050)</span>
-          <span className="badge">הקלטות: {groupedTranscriptions.length} (מקטעים: {transcriptions.length})</span>
-        </div>
-      </header>
+      <Navbar
+        page={page}
+        onNavigate={setPage}
+        role={role}
+        onToggleRole={() => setRole((r) => (r === 'Admin' ? 'Viewer' : 'Admin'))}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        pyOnline={pyOnline}
+        csOnline={csOnline}
+      />
 
-      <div className="grid-top">
-        <UploadCard pythonApi={PYTHON_API} />
+      {page === 'live' && (
+        <LiveFeedView
+          groups={grouped}
+          totalSegments={transcriptions.length}
+          csharpApi={CSHARP_API}
+          role={role}
+          onDeleteGroup={handleDeleteGroup}
+          onDeleteAll={handleDeleteAll}
+        />
+      )}
+
+      {page === 'search' && (
         <SearchCard
           pythonApi={PYTHON_API}
           csharpApi={CSHARP_API}
           searchResults={searchResults}
           onResultsChange={setSearchResults}
         />
-      </div>
+      )}
 
-      <section className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--panel-border)', paddingBottom: 10, marginBottom: 16 }}>
-          <h2 style={{ border: 'none', margin: 0, padding: 0 }}>
-            3. פיד תמלולים חי ובקרת איכות (Whisper מול Stanza + AlephBERT)
-          </h2>
-          {groupedTranscriptions.length > 0 && (
-            <button type="button" onClick={handleDeleteAll} style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#fca5a5', border: '1px solid rgba(239, 68, 68, 0.5)', padding: '6px 14px', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>
-              🗑️ נקה הכל ({transcriptions.length})
-            </button>
-          )}
-        </div>
-
-        {groupedTranscriptions.length === 0 ? (
-          <p style={{ color: 'var(--muted)' }}>ממתין לרשומות ראשונות ממסד הנתונים...</p>
+      {page === 'upload' && (
+        role === 'Admin' ? (
+          <UploadCard pythonApi={PYTHON_API} />
         ) : (
-          groupedTranscriptions.map((group) => (
-            <TranscriptionCard
-              key={group.groupKey}
-              group={group}
-              csharpApi={CSHARP_API}
-              onDelete={handleDeleteGroup}
-            />
-          ))
-        )}
-      </section>
+          <ErrorView
+            code={403}
+            message="אין לך הרשאת מנהל לגשת לעמוד העלאת הקלטות."
+            actionLabel="חזור לשידורים חיים"
+            onAction={() => setPage('live')}
+          />
+        )
+      )}
+
+      <ToastContainer toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
     </div>
   );
 }
