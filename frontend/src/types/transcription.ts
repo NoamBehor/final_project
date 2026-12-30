@@ -33,8 +33,10 @@ export interface SearchHit {
   messageId: string;
   frequency: string;
   createdAt: string;
+  originalText?: string;
   correctedText: string;
   hybridScore: number;
   bm25Score: number;
   vectorDistance?: number | null;
+  reviewSnippets?: ReviewSnippet[];
 }

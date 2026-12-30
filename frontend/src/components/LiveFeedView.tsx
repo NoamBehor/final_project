@@ -12,10 +12,18 @@ interface Props {
   onDeleteGroup: (ids: string[]) => void;
   onDeleteAll: () => void;
   onToast: (type: ToastType, text: string) => void;
+  onRefresh: () => void;
 }
 
 export function LiveFeedView({
-  groups, totalSegments, csharpApi, role, onDeleteGroup, onDeleteAll, onToast,
+  groups,
+  totalSegments,
+  csharpApi,
+  role,
+  onDeleteGroup,
+  onDeleteAll,
+  onToast,
+  onRefresh,
 }: Props) {
   const [freqFilter, setFreqFilter] = useState('ALL');
   const [dateFilter, setDateFilter] = useState('');
@@ -54,7 +62,7 @@ export function LiveFeedView({
           ))}
         </select>
 
-        <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} />
+        <DatePicker value={dateFilter} onChange={setDateFilter} />
 
         <label className="checkbox-label">
           <input type="checkbox" checked={onlyReview} onChange={(e) => setOnlyReview(e.target.checked)} />
@@ -79,6 +87,7 @@ export function LiveFeedView({
              role={role}
              onDelete={onDeleteGroup}
              onToast={onToast}
+             onRefresh={onRefresh}
         />
 
         ))

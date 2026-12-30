@@ -69,6 +69,11 @@ export default function App() {
 
   const grouped = useMemo(() => groupTranscriptions(transcriptions), [transcriptions]);
 
+  const frequencies = useMemo(
+    () => Array.from(new Set(transcriptions.map((t) => t.frequency))).sort(),
+    [transcriptions]
+  );
+
   const handleDeleteGroup = async (messageIds: string[]) => {
     try {
       await Promise.all(
@@ -127,6 +132,7 @@ export default function App() {
             onDeleteGroup={handleDeleteGroup}
             onDeleteAll={handleDeleteAll}
             onToast={showToast}
+            onRefresh={() => void fetchFeedAndHealth()}
           />
         ))}
 
@@ -134,8 +140,11 @@ export default function App() {
         <SearchCard
           pythonApi={PYTHON_API}
           csharpApi={CSHARP_API}
+          role={role}
+          frequencies={frequencies}
           searchResults={searchResults}
           onResultsChange={setSearchResults}
+          onToast={showToast}
         />
       )}
 

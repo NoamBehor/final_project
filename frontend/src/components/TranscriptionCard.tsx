@@ -9,9 +9,18 @@ interface TranscriptionCardProps {
   role: UserRole;
   onDelete: (messageIds: string[]) => void;
   onToast: (type: ToastType, text: string) => void;
+  onRefresh: () => void;
+
 }
 
-export function TranscriptionCard({ group, csharpApi, role, onDelete, onToast }: TranscriptionCardProps) {
+export function TranscriptionCard({
+  group,
+  csharpApi,
+  role,
+  onDelete,
+  onToast,
+  onRefresh,
+}: TranscriptionCardProps) {
   const [isTextOpen, setIsTextOpen] = useState(false);
   const [isSnippetsOpen, setIsSnippetsOpen] = useState(false);
   const [showPath, setShowPath] = useState(false);
@@ -83,7 +92,15 @@ export function TranscriptionCard({ group, csharpApi, role, onDelete, onToast }:
       </div>
 
       {isAdmin && isSnippetsOpen && group.reviewSnippets.length > 0 && (
-        <ReviewSnippetsDrawer snippets={group.reviewSnippets} csharpApi={csharpApi} onToast={onToast} />
+       <ReviewSnippetsDrawer
+  snippets={group.reviewSnippets}
+  fallbackMessageId={group.messageIds[0] || ''}
+  csharpApi={csharpApi}
+  role={role}
+  onRefresh={onRefresh}
+  onToast={onToast}
+/>
+
       )}
     </div>
   );
