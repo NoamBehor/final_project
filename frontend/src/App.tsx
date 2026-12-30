@@ -1,4 +1,5 @@
-﻿import { useEffect, useState, useCallback, useMemo } from 'react';
+﻿import './App.css';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { SearchHit, TranscriptionItem } from './types/transcription';
 import { AppPage, ThemeMode, ToastMessage, ToastType, UserRole } from './types/ui';
 import { groupTranscriptions } from './utils/groupTranscriptions';
@@ -12,8 +13,12 @@ import { SearchCard } from './components/SearchCard';
 
 export default function App() {
   const [page, setPage] = useState<AppPage>('live');
-  const [role, setRole] = useState<UserRole>(() => (localStorage.getItem('bat_role') as UserRole) || 'Viewer');
-  const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('bat_theme') as ThemeMode) || 'dark');
+  const [role, setRole] = useState<UserRole>(() =>
+    localStorage.getItem('bat_role') === 'Admin' ? 'Admin' : 'Viewer'
+  );
+  const [theme, setTheme] = useState<ThemeMode>(() =>
+    localStorage.getItem('bat_theme') === 'light' ? 'light' : 'dark'
+  );
   const [pyOnline, setPyOnline] = useState(false);
   const [csOnline, setCsOnline] = useState(false);
   const [transcriptions, setTranscriptions] = useState<TranscriptionItem[]>([]);
@@ -57,8 +62,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchFeedAndHealth();
-    const timer = setInterval(fetchFeedAndHealth, 3000);
+    void fetchFeedAndHealth();
+    const timer = setInterval(() => void fetchFeedAndHealth(), 3000);
     return () => clearInterval(timer);
   }, [fetchFeedAndHealth]);
 
@@ -67,14 +72,16 @@ export default function App() {
   const handleDeleteGroup = async (messageIds: string[]) => {
     try {
       await Promise.all(
-        messageIds.map((id) => apiFetch(`${CSHARP_API}/api/transcriptions/${id}`, role, { method: 'DELETE' }))
+        messageIds.map((id) =>
+          apiFetch(`${CSHARP_API}/api/transcriptions/${id}`, role, { method: 'DELETE' })
+        )
       );
       const idSet = new Set(messageIds);
       setTranscriptions((prev) => prev.filter((item) => !idSet.has(item.messageId)));
       setSearchResults((prev) => (prev ? prev.filter((hit) => !idSet.has(hit.messageId)) : null));
       showToast('success', 'ההקלטה נמחקה בהצלחה.');
     } catch (err) {
-      showToast('error', (err as Error).message);
+      showToast('error', err instanceof Error ? err.message : 'אירעה שגיאה במחיקת ההקלטה.');
     }
   };
 
@@ -86,7 +93,7 @@ export default function App() {
       setSearchResults(null);
       showToast('success', 'כל התמלולים נמחקו.');
     } catch (err) {
-      showToast('error', (err as Error).message);
+      showToast('error', err instanceof Error ? err.message : 'אירעה שגיאה במחיקת התמלולים.');
     }
   };
 
@@ -103,16 +110,25 @@ export default function App() {
         csOnline={csOnline}
       />
 
-      {page === 'live' && (
-        <LiveFeedView
-          groups={grouped}
-          totalSegments={transcriptions.length}
-          csharpApi={CSHARP_API}
-          role={role}
-          onDeleteGroup={handleDeleteGroup}
-          onDeleteAll={handleDeleteAll}
-        />
-      )}
+      {page === 'live' &&
+        (!csOnline && transcriptions.length === 0 ? (
+          <ErrorView
+            code="מנותק"
+            message="אין חיבור לשרת החיפוש (5050) — ודא ש-MS1 ו-MS3 פועלים."
+            actionLabel="נסה שוב"
+            onAction={() => void fetchFeedAndHealth()}
+          />
+        ) : (
+          <LiveFeedView
+            groups={grouped}
+            totalSegments={transcriptions.length}
+            csharpApi={CSHARP_API}
+            role={role}
+            onDeleteGroup={handleDeleteGroup}
+            onDeleteAll={handleDeleteAll}
+            onToast={showToast}
+          />
+        ))}
 
       {page === 'search' && (
         <SearchCard
@@ -123,9 +139,9 @@ export default function App() {
         />
       )}
 
-      {page === 'upload' && (
-        role === 'Admin' ? (
-          <UploadCard pythonApi={PYTHON_API} />
+      {page === 'upload' &&
+        (role === 'Admin' ? (
+          <UploadCard pythonApi={PYTHON_API} role={role} onToast={showToast} />
         ) : (
           <ErrorView
             code={403}
@@ -133,10 +149,12 @@ export default function App() {
             actionLabel="חזור לשידורים חיים"
             onAction={() => setPage('live')}
           />
-        )
-      )}
+        ))}
 
-      <ToastContainer toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
     </div>
   );
 }

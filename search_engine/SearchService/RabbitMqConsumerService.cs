@@ -18,6 +18,12 @@ public class TranscriptionDto
     [JsonPropertyName("frequency")]
     public string Frequency { get; set; } = string.Empty;
 
+    [JsonPropertyName("stream_id")]
+    public string? StreamId { get; set; }
+
+    [JsonPropertyName("sequence_number")]
+    public int? SequenceNumber { get; set; }
+
     [JsonPropertyName("audio_file_path")]
     public string AudioFilePath { get; set; } = string.Empty;
 
@@ -108,11 +114,13 @@ public class RabbitMqConsumerService : BackgroundService
         await conn.OpenAsync(ct);
 
         const string sql = @"
-            INSERT INTO transcriptions (message_id, frequency, original_text, corrected_text, audio_file, embedding, created_at)
-            VALUES (@id, @freq, @orig, @corr, @audio, @emb, @created)
+            INSERT INTO transcriptions (message_id, frequency, original_text, corrected_text, audio_file, embedding, created_at, stream_id, sequence_number)
+            VALUES (@id, @freq, @orig, @corr, @audio, @emb, @created, @stream_id, @seq_num)
             ON CONFLICT (message_id) DO UPDATE SET
                 corrected_text = EXCLUDED.corrected_text,
-                embedding = EXCLUDED.embedding;";
+                embedding = EXCLUDED.embedding,
+                stream_id = COALESCE(EXCLUDED.stream_id, transcriptions.stream_id),
+                sequence_number = COALESCE(EXCLUDED.sequence_number, transcriptions.sequence_number);";
 
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("id", Guid.Parse(dto.MessageId));
@@ -122,6 +130,8 @@ public class RabbitMqConsumerService : BackgroundService
         cmd.Parameters.AddWithValue("audio", audioBytes);
         cmd.Parameters.AddWithValue("emb", dto.Embedding.Length > 0 ? dto.Embedding : DBNull.Value);
         cmd.Parameters.AddWithValue("created", dto.Timestamp.ToUniversalTime());
+        cmd.Parameters.AddWithValue("stream_id", (object?)dto.StreamId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("seq_num", (object?)dto.SequenceNumber ?? DBNull.Value);
 
         await cmd.ExecuteNonQueryAsync(ct);
     }

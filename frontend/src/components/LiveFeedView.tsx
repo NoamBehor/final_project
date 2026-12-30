@@ -1,6 +1,7 @@
+import { DatePicker } from './DatePicker';
 import { useMemo, useState } from 'react';
 import { GroupedTranscription } from '../types/transcription';
-import { UserRole } from '../types/ui';
+import { ToastType, UserRole } from '../types/ui';
 import { TranscriptionCard } from './TranscriptionCard';
 
 interface Props {
@@ -10,10 +11,11 @@ interface Props {
   role: UserRole;
   onDeleteGroup: (ids: string[]) => void;
   onDeleteAll: () => void;
+  onToast: (type: ToastType, text: string) => void;
 }
 
 export function LiveFeedView({
-  groups, totalSegments, csharpApi, role, onDeleteGroup, onDeleteAll,
+  groups, totalSegments, csharpApi, role, onDeleteGroup, onDeleteAll, onToast,
 }: Props) {
   const [freqFilter, setFreqFilter] = useState('ALL');
   const [dateFilter, setDateFilter] = useState('');
@@ -70,12 +72,15 @@ export function LiveFeedView({
         <p className="muted-text">אין שידורים התואמים לסינון הנוכחי.</p>
       ) : (
         filtered.map((group) => (
-          <TranscriptionCard
+        <TranscriptionCard
             key={group.groupKey}
-            group={group}
-            csharpApi={csharpApi}
-            onDelete={onDeleteGroup}
-          />
+             group={group}
+             csharpApi={csharpApi}
+             role={role}
+             onDelete={onDeleteGroup}
+             onToast={onToast}
+        />
+
         ))
       )}
     </section>
